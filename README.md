@@ -616,8 +616,10 @@ panels appear in one scrollable page with a compacting sticky header.
 
 - **Section chips** *(mobile only)* — Sticky **Plan · Air · Water · Sky** jump links at the top of the tab; deep links to a panel activate the matching chip and scroll to that section.
 - **Activity planner** — Best times in the next 24 hours for **golf, hiking, yard
-  work, running, beach/pool, cycling, dog walks, stargazing**, and *(when the
-  local forecast is cold or snowy)* **skiing/sledding** and **snow shoveling**.
+  work, running, beach, pool, cycling, dog walks, stargazing**, and *(when snow
+  is on the ground or in the forecast)* **skiing/sledding**, **snowshoeing**,
+  and **snow shoveling**. Beach and pool hide when highs stay below swimming
+  weather, including mild winter days in the South that still keep golf.
   Per-hour **green / amber / red** bars (good / fair / poor); gray = after dark
   or outside usual hours. Pin up to four favorites — on mobile, **pinned cards stay
   expanded** and unpinned cards collapse (all cards stay expanded when nothing is pinned).

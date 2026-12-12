@@ -3,7 +3,7 @@
    Sources: NWS/METAR (US), HRRR convective fields, Open-Meteo, IEM/RainViewer radar
    ============================================================ */
 
-const APP_VERSION = '304';
+const APP_VERSION = '305';
 const HOURLY_HOURS = 24;
 const DAILY_DAYS = 5;
 const LOC_SYNC_MIN_MI = 12;
@@ -2527,8 +2527,10 @@ function renderWinterOutlook(d){
   const winterWords = /winter storm|ice storm|freezing rain|freezing drizzle|sleet|blizzard|heavy snow|snow accum|black ice|wind chill/i.test(nwsText);
   const temp = d.hourly.temperature_2m?.[i0];
   const wind = d.hourly.wind_speed_10m?.[i0];
-  const windChill = (temp != null && wind != null && state.units === 'F' && temp < 50 && wind >= 3)
-    ? Math.round(35.74 + 0.6215 * temp - 35.75 * Math.pow(wind, 0.16) + 0.4275 * temp * Math.pow(wind, 0.16))
+  const tempF = temp == null ? null : (state.units === 'F' ? temp : temp * 9 / 5 + 32);
+  const windMph = wind == null ? null : (state.units === 'F' ? wind : wind * 0.621371);
+  const windChill = (tempF != null && windMph != null && tempF < 50 && windMph >= 3)
+    ? Math.round(35.74 + 0.6215 * tempF - 35.75 * Math.pow(windMph, 0.16) + 0.4275 * tempF * Math.pow(windMph, 0.16))
     : null;
   const hasSnow = (snow != null && snow > 0.1) || (snowDepth != null && snowDepth > 0.05) || winterWords;
   if(!hasSnow && windChill == null){
@@ -2537,24 +2539,29 @@ function renderWinterOutlook(d){
     return;
   }
   box.hidden = false;
-  const snowDisp = snow != null
-    ? (state.units === 'F' ? (snow / 25.4).toFixed(1) + ' in' : snow.toFixed(1) + ' cm')
+  const snowDisp = snow != null && snow > 0.05
+    ? (state.units === 'F' ? (snow / 2.54).toFixed(1) + ' in' : snow.toFixed(1) + ' cm')
     : null;
   const stormTotals = snowStormTotals(dd);
-  const depthDisp = snowDepth != null
+  const depthDisp = snowDepth != null && snowDepth > 0.005
     ? (state.units === 'F' ? (snowDepth * 3.281 / 12).toFixed(1) + ' in on ground' : snowDepth.toFixed(2) + ' m on ground')
     : null;
   let detail = '';
   if(snowDisp) detail += 'Modeled snowfall today: ' + snowDisp + '. ';
-  if(stormTotals){
+  if(stormTotals && (stormTotals.h48 >= 0.1 || stormTotals.h72 >= 0.1)){
     const u = state.units === 'F' ? v => (v / 2.54).toFixed(1) + ' in' : v => v.toFixed(1) + ' cm';
-    detail += 'Storm accumulation: ' + u(stormTotals.h48) + ' (48h)';
-    if(stormTotals.h72 > stormTotals.h48 + 0.05) detail += ', ' + u(stormTotals.h72) + ' (72h)';
+    if(stormTotals.h48 >= 0.1) detail += 'Storm accumulation: ' + u(stormTotals.h48) + ' (48h)';
+    if(stormTotals.h72 > stormTotals.h48 + 0.05){
+      detail += (stormTotals.h48 >= 0.1 ? ', ' : 'Storm accumulation: ') + u(stormTotals.h72) + ' (72h)';
+    }
     detail += '. ';
   }
   if(depthDisp) detail += 'Snow depth: ' + depthDisp + '. ';
   if(/freezing rain|ice storm|sleet|black ice/i.test(nwsText)) detail += 'NWS mentions freezing precip or ice. ';
-  if(windChill != null && windChill <= 10) detail += 'Wind chill near ' + windChill + '\u00B0F. ';
+  if(windChill != null && windChill <= 10){
+    const chillDisp = state.units === 'F' ? windChill + '\u00B0F' : Math.round((windChill - 32) * 5 / 9) + '\u00B0C';
+    detail += 'Wind chill near ' + chillDisp + '. ';
+  }
   if(isGreatLakesLoc(state.locations[state.active]) && /lake.effect|banded snow/i.test(nwsText)){
     detail += 'Lake-effect wording in NWS forecast. ';
   }

@@ -1238,8 +1238,20 @@ function syncMarinePanelVisibility(loc){
   panel.hidden = !show;
   panel.style.display = show ? '' : 'none';
   if(!show) waterVerdictState.marine = null;
+  renderMarineWinterNote(show ? loc : null);
   renderWaterVerdict();
   syncImpactTabChrome();
+}
+function renderMarineWinterNote(loc){
+  const note = $('marineWinterNote');
+  if(!note) return;
+  if(!loc || !isGreatLakesBuoyWinter()){
+    note.hidden = true;
+    note.textContent = '';
+    return;
+  }
+  note.hidden = false;
+  note.textContent = 'Winter lake note: ice is not a path, and cold water is dangerous even close to shore. Stay off frozen surfaces unless officials say they are safe.';
 }
 
 function initMarineControls(){

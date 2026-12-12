@@ -10,7 +10,13 @@ require_once __DIR__ . '/preferences.php';
 
 function fetchWeather(array $config, float $lat, float $lon): array
 {
-    $cacheKey = sprintf('weather2_%.4f_%.4f', $lat, $lon);
+    $cacheKey = sprintf(
+        'weather3_%.4f_%.4f_%s_%s',
+        $lat,
+        $lon,
+        $config['temperature_unit'] ?? 'fahrenheit',
+        $config['wind_unit'] ?? 'mph'
+    );
     $cacheFile = rtrim($config['cache_dir'], '/') . '/' . md5($cacheKey) . '.json';
     $ttl = (int) ($config['cache_ttl'] ?? 0);
 
@@ -31,8 +37,8 @@ function fetchWeather(array $config, float $lat, float $lon): array
     $params = http_build_query([
         'latitude'       => $lat,
         'longitude'      => $lon,
-        'current'        => 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation,is_day',
-        'hourly'         => 'temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_gusts_10m',
+        'current'        => 'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m,precipitation,snowfall,is_day',
+        'hourly'         => 'temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m,wind_gusts_10m,snowfall',
         'daily'          => 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,sunrise,sunset',
         'temperature_unit' => $tempUnit,
         'wind_speed_unit'  => $windUnit,
@@ -73,6 +79,14 @@ function fetchWeather(array $config, float $lat, float $lon): array
     }
 
     $levelResult = determineLevel($data, $alerts, $config);
+    $tempUnitForChill = $config['temperature_unit'] ?? 'fahrenheit';
+    $windUnitForChill = $config['wind_unit'] ?? 'mph';
+    $tempFNow = tempToF((float) ($data['current']['temperature_2m'] ?? 20), $tempUnitForChill);
+    $windMphNow = windToMph((float) ($data['current']['wind_speed_10m'] ?? 0), $windUnitForChill);
+    $chillFNow = windChillF($tempFNow, $windMphNow);
+    $windChill = ($chillFNow !== null && ($tempFNow - $chillFNow) >= 3)
+        ? tempFromF($chillFNow, $tempUnitForChill)
+        : null;
     $levels = getWeatherLevels();
     $copyContext = [
         'timezone'     => $data['timezone'] ?? 'UTC',
@@ -82,7 +96,11 @@ function fetchWeather(array $config, float $lat, float $lon): array
         'wind'         => (float) ($data['current']['wind_speed_10m'] ?? 0),
         'gusts'        => (float) ($data['current']['wind_gusts_10m'] ?? 0),
         'wind_unit'    => $config['wind_unit'] ?? 'mph',
+        'snowfall'     => (float) ($data['current']['snowfall'] ?? 0),
     ];
+    if (isset($data['current']['apparent_temperature'])) {
+        $copyContext['apparent'] = (float) $data['current']['apparent_temperature'];
+    }
     if (isset($data['current']['temperature_2m'])) {
         $copyContext['temperature'] = (float) $data['current']['temperature_2m'];
         $copyContext['temperature_unit'] = $config['temperature_unit'] ?? 'fahrenheit';
@@ -97,6 +115,7 @@ function fetchWeather(array $config, float $lat, float $lon): array
             'name'      => $config['location_name'] ?? 'The Hundred Acre Wood',
         ],
         'current'      => $data['current'],
+        'wind_chill'   => $windChill,
         'daily'        => formatDaily($data['daily'] ?? [], $config),
         'hourly'       => formatHourly($data['hourly'] ?? [], $config),
         'alerts'       => $alerts,
@@ -152,7 +171,45 @@ function httpGet(string $url): ?string
 
 function isUsLocation(float $lat, float $lon): bool
 {
-    return $lat >= 24.0 && $lat <= 50.0 && $lon >= -125.0 && $lon <= -66.0;
+    $conus = $lat >= 24.0 && $lat <= 50.0 && $lon >= -125.0 && $lon <= -66.0;
+    $alaska = $lat >= 51.0 && $lat <= 72.0 && $lon >= -180.0 && $lon <= -129.0;
+    $hawaii = $lat >= 18.5 && $lat <= 22.5 && $lon >= -161.0 && $lon <= -154.0;
+    $puertoRico = $lat >= 17.8 && $lat <= 18.6 && $lon >= -67.5 && $lon <= -65.2;
+
+    return $conus || $alaska || $hawaii || $puertoRico;
+}
+
+function windToMph(float $speed, string $unit): float
+{
+    return match ($unit) {
+        'kmh' => $speed * 0.621371,
+        'ms'  => $speed * 2.23694,
+        default => $speed,
+    };
+}
+
+function tempToF(float $temp, string $unit): float
+{
+    return $unit === 'celsius' ? ($temp * 9 / 5 + 32) : $temp;
+}
+
+function tempFromF(float $tempF, string $unit): float
+{
+    return $unit === 'celsius' ? (($tempF - 32) * 5 / 9) : $tempF;
+}
+
+function windChillF(float $tempF, float $windMph): ?float
+{
+    if ($windMph < 3 || $tempF >= 50) {
+        return null;
+    }
+
+    return 35.74 + 0.6215 * $tempF - 35.75 * ($windMph ** 0.16) + 0.4275 * $tempF * ($windMph ** 0.16);
+}
+
+function isSnowWeatherCode(int $code): bool
+{
+    return in_array($code, [71, 73, 75, 77, 85, 86], true);
 }
 
 /**
@@ -220,15 +277,41 @@ function determineLevel(array $data, array $alerts, array $config): array
     }
 
     $temp = (float) ($current['temperature_2m'] ?? 20);
-    $tempLevel = temperatureLevel($temp, $config['temperature_unit']);
+    $tempUnit = $config['temperature_unit'] ?? 'fahrenheit';
+    $windUnitName = $config['wind_unit'] ?? 'mph';
+    $tempF = tempToF($temp, $tempUnit);
+    $windMph = windToMph($wind, $windUnitName);
+    $chillF = windChillF($tempF, $windMph);
+    $apparent = isset($current['apparent_temperature']) ? (float) $current['apparent_temperature'] : null;
+    $feelF = $tempF;
+    if ($chillF !== null) {
+        $feelF = min($feelF, $chillF);
+    }
+    if ($apparent !== null) {
+        $feelF = min($feelF, tempToF($apparent, $tempUnit));
+    }
+    $tempLevel = temperatureLevel(tempFromF($feelF, $tempUnit), $tempUnit);
     if ($tempLevel > 0) {
         $candidates[] = $tempLevel;
-        $unit = $config['temperature_unit'] === 'fahrenheit' ? '°F' : '°C';
+        $unit = $tempUnit === 'fahrenheit' ? '°F' : '°C';
         $reasons[] = sprintf('Temperature %s%s', formatNumber($temp), $unit);
+    }
+    if ($chillF !== null && ($tempF - $chillF) >= 5) {
+        $chillDisplay = tempFromF($chillF, $tempUnit);
+        $unit = $tempUnit === 'fahrenheit' ? '°F' : '°C';
+        $reasons[] = sprintf('Wind chill %s%s', formatNumber($chillDisplay), $unit);
+        $candidates[] = temperatureLevel($chillDisplay, $tempUnit);
     }
 
     $precip = (float) ($current['precipitation'] ?? 0);
-    if ($precip > 0) {
+    $snowfall = (float) ($current['snowfall'] ?? 0);
+    if ($snowfall > 0 || isSnowWeatherCode($code)) {
+        $snowLevel = $snowfall > 1.0 || in_array($code, [75, 86], true) ? 3 : 2;
+        $candidates[] = $snowLevel;
+        if ($snowfall > 0) {
+            $reasons[] = sprintf('Snowfall %.1f cm/h', $snowfall);
+        }
+    } elseif ($precip > 0) {
         $precipLevel = $precip > 10 ? 3 : ($precip > 2 ? 2 : 1);
         $candidates[] = $precipLevel;
         $reasons[] = sprintf('Precipitation %.1f mm/h', $precip);
@@ -332,8 +415,19 @@ function alertLevel(array $alert): int
         || str_contains($event, 'ice storm')
         || str_contains($event, 'blizzard')
         || str_contains($event, 'flash flood')
+        || str_contains($event, 'winter storm')
+        || str_contains($event, 'extreme cold')
+        || str_contains($event, 'wind chill')
+        || str_contains($event, 'lake effect')
+        || str_contains($event, 'snow squall')
+        || str_contains($event, 'extreme heat')
+        || str_contains($event, 'excessive heat')
     )) {
         return 4;
+    }
+
+    if (str_contains($event, 'freeze warning') || str_contains($event, 'hard freeze warning')) {
+        return 3;
     }
 
     if (str_contains($event, 'warning')) {
@@ -449,7 +543,11 @@ function applyWoodsPageCopy(array $weather, array $copyContext): array
     $levels = getWeatherLevels();
     $level = (int) ($weather['level'] ?? 0);
     $canonical = $levels[$level] ?? $levels[0];
-    $weather['level_info'] = applyLevelSayings($canonical, $level, $copyContext);
+    $weather['level_info'] = applyWinterLevelCopy(
+        applyLevelSayings($canonical, $level, $copyContext),
+        $level,
+        $copyContext
+    );
 
     $rawReasons = $weather['level_reasons_raw']
         ?? $copyContext['reasons']
@@ -533,6 +631,14 @@ function formatWoodsReasons(array $reasons): array
         }
         if (str_starts_with($r, 'Precipitation ')) {
             $out[] = 'Sky is dropping water at ' . substr($r, strlen('Precipitation '));
+            continue;
+        }
+        if (str_starts_with($r, 'Snowfall ')) {
+            $out[] = 'Sky is dropping snow at ' . substr($r, strlen('Snowfall '));
+            continue;
+        }
+        if (str_starts_with($r, 'Wind chill ')) {
+            $out[] = 'Feels colder in the wind: ' . substr($r, strlen('Wind chill '));
             continue;
         }
         $out[] = $r;
@@ -944,7 +1050,7 @@ function weatherCodeIconKey(int $code): string
         in_array($code, [0, 1], true) => 'sun',
         in_array($code, [2, 3, 45, 48], true) => 'cloud',
         in_array($code, [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82], true) => 'rain',
-        in_array($code, [71, 73, 75, 77, 85, 86], true) => 'rain',
+        in_array($code, [71, 73, 75, 77, 85, 86], true) => 'snow',
         in_array($code, [95, 96, 99], true) => 'storm',
         default => 'cloud',
     };
@@ -966,6 +1072,7 @@ function weatherIconSvg(string $icon, int $size = 48): string
         'cloud' => '<path d="M16 32h24a8 8 0 0 0 0-16 10 10 0 0 0-19.6 2.5A7 7 0 0 0 16 32z" fill="none" stroke="currentColor" stroke-width="2"/>',
         'wind' => '<path d="M8 20h28M8 28h20M8 36h24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M36 28c4 0 6-2 6-4s-2-4-6-4" fill="none" stroke="currentColor" stroke-width="2"/>',
         'rain' => '<path d="M14 18h28a6 6 0 0 0 0-12 8 8 0 0 0-15.5 2A5 5 0 0 0 14 18z" fill="none" stroke="currentColor" stroke-width="2"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="26" x2="16" y2="32"/><line x1="26" y1="26" x2="24" y2="34"/><line x1="34" y1="26" x2="32" y2="32"/></g>',
+        'snow' => '<path d="M14 18h28a6 6 0 0 0 0-12 8 8 0 0 0-15.5 2A5 5 0 0 0 14 18z" fill="none" stroke="currentColor" stroke-width="2"/><g fill="currentColor"><circle cx="18" cy="28" r="1.6"/><circle cx="24" cy="32" r="1.6"/><circle cx="30" cy="28" r="1.6"/><circle cx="21" cy="36" r="1.4"/><circle cx="27" cy="36" r="1.4"/></g>',
         'storm' => '<path d="M12 16h30a7 7 0 0 0 0-14 9 9 0 0 0-17 2.5A6 6 0 0 0 12 16z" fill="none" stroke="currentColor" stroke-width="2"/><polygon points="26,22 20,34 25,34 22,44 32,30 27,30 30,22" fill="currentColor"/>',
         'house' => '<path d="M10 22 L24 10 L38 22 V38 H10 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><rect x="18" y="28" width="12" height="10" fill="none" stroke="currentColor" stroke-width="2"/><line x1="24" y1="18" x2="24" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
         'emergency' => '<polygon points="24,6 42,40 6,40" fill="none" stroke="currentColor" stroke-width="2"/><line x1="24" y1="16" x2="24" y2="28" stroke="currentColor" stroke-width="2"/><circle cx="24" cy="34" r="1.5" fill="currentColor"/>',

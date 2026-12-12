@@ -89,6 +89,10 @@ function uvDayChartHtml(h, nowIdx, todayKey){
     + ' \u00B7 dashed lines at 3 / 6 / 8</div>';
 }
 function hourlyComfortNote(temp, dew){
+  const cold = state.units === 'F' ? temp <= 32 : temp <= 0;
+  const chilly = state.units === 'F' ? temp <= 50 : temp <= 10;
+  if(cold) return 'Dress for cold';
+  if(chilly) return 'Cool — add a layer';
   const spread = temp - dew;
   if(spread <= 3) return 'Muggy';
   if(spread <= 8) return 'Humid';

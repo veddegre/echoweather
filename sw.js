@@ -1,5 +1,5 @@
-const CACHE = 'echo-weather-v304';
-const ICON_Q = '?v=304';
+const CACHE = 'echo-weather-v305';
+const ICON_Q = '?v=305';
 const ASSETS = [
   './app.css',
   './app.js',

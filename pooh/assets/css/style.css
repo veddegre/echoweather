@@ -55,6 +55,7 @@ body.woods-page::after {
     .sky-layer,
     .cloud,
     .rain-layer,
+    .snow-layer,
     .wind-layer { transition: none; animation: none; }
 }
 
@@ -139,7 +140,7 @@ body.level-4 .cloud { opacity: 1; }
 .cloud-b { width: 80px; height: 30px; top: 15%; right: 20%; border-radius: 30px; }
 .cloud-c { width: 100px; height: 35px; top: 5%; right: 40%; border-radius: 35px; }
 
-.rain-layer, .wind-layer {
+.rain-layer, .snow-layer, .wind-layer {
     position: absolute;
     inset: 0;
     opacity: 0;
@@ -147,9 +148,9 @@ body.level-4 .cloud { opacity: 1; }
     transition: opacity 1s;
 }
 
-body.level-3 .rain-layer,
-body.level-4 .rain-layer,
-body.level-5 .rain-layer {
+body.level-3:not(.woods-snow) .rain-layer,
+body.level-4:not(.woods-snow) .rain-layer,
+body.level-5:not(.woods-snow) .rain-layer {
     opacity: 1;
     background: repeating-linear-gradient(
         180deg,
@@ -158,6 +159,15 @@ body.level-5 .rain-layer {
         rgba(255,255,255,0.15) 8px,
         rgba(255,255,255,0.15) 16px
     );
+}
+
+body.woods-snow .snow-layer {
+    opacity: 1;
+    background-image:
+        radial-gradient(circle, rgba(255,255,255,0.85) 1.2px, transparent 1.6px),
+        radial-gradient(circle, rgba(255,255,255,0.55) 1px, transparent 1.4px);
+    background-size: 42px 56px, 28px 40px;
+    background-position: 0 0, 14px 18px;
 }
 
 body.level-2 .wind-layer,

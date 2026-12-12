@@ -73,7 +73,7 @@ function getWeatherLevels(): array
                 'Thunderstorms',
                 'Difficult travel conditions',
             ],
-            'official'    => ['Flood Watch', 'Severe Thunderstorm Watch', 'Winter Storm Warning (moderate)', 'Heat Advisory'],
+            'official'    => ['Flood Watch', 'Severe Thunderstorm Watch', 'Winter Storm Watch', 'Wind Chill Advisory', 'Freeze Warning', 'Heat Advisory'],
             'css_class'   => 'level-3',
             'icon'        => 'rain',
         ],
@@ -91,7 +91,7 @@ function getWeatherLevels(): array
                 'Extreme heat or cold',
                 'Dangerous travel',
             ],
-            'official'    => ['Severe Thunderstorm Warning', 'Winter Storm Warning', 'Ice Storm Warning', 'Extreme Heat/Cold Warning'],
+            'official'    => ['Severe Thunderstorm Warning', 'Winter Storm Warning', 'Ice Storm Warning', 'Blizzard Warning', 'Lake Effect Snow Warning', 'Snow Squall Warning', 'Wind Chill Warning', 'Extreme Heat/Cold Warning'],
             'css_class'   => 'level-4',
             'icon'        => 'storm',
         ],
@@ -109,7 +109,7 @@ function getWeatherLevels(): array
                 'Destructive storm in progress',
                 'Life-threatening conditions',
             ],
-            'official'    => ['Tornado Warning', 'Flash Flood Emergency', 'Hurricane Warning (landfall)', 'Life-threatening event'],
+            'official'    => ['Tornado Warning', 'Flash Flood Emergency', 'Hurricane Warning (landfall)', 'Blizzard / extreme cold when life-threatening', 'Life-threatening event'],
             'css_class'   => 'level-5',
             'icon'        => 'house',
         ],
@@ -136,7 +136,7 @@ function getCharacterGuide(): array
             'icon'    => 'document',
         ],
         'Eeyore' => [
-            'notices' => 'prolonged rain, gray skies, and the feeling that the day has given up',
+            'notices' => 'prolonged rain, gray skies, snow, and the feeling that the day has given up',
             'icon'    => 'rain-cloud',
         ],
         'Christopher Robin' => [
@@ -468,13 +468,62 @@ function woodsWeatherFlags(array $context): array
 
     // Light-coat weather: 65°F or cooler, or up to 70°F if the wind is already up.
     $cool = $tempF !== null && ($tempF <= 65 || ($tempF <= 70 && $windy));
+    $snow = in_array($code, [71, 73, 75, 77, 85, 86], true)
+        || str_contains($blob, 'snow')
+        || str_contains($blob, 'flurr')
+        || str_contains($blob, 'blizzard')
+        || ((float) ($context['snowfall'] ?? 0) > 0);
+    $cold = $tempF !== null && $tempF <= 32;
+    if (!$cold && str_contains($blob, 'wind chill')) {
+        $cold = true;
+    }
 
     return [
         'cool' => $cool,
         'wet'  => $wet,
         'dry'  => !$wet,
         'wind' => $windy,
+        'snow' => $snow,
+        'cold' => $cold,
     ];
+}
+
+function applyWinterLevelCopy(array $info, int $level, array $context = []): array
+{
+    $flags = woodsWeatherFlags($context);
+
+    if (!empty($flags['cool']) && $level === 0) {
+        $info['action'] = 'A coat for the walk, or a sit somewhere warm. The Heffalumps can wait.';
+    }
+
+    if (!empty($flags['snow']) && $level === 2) {
+        $info['message'] = 'The snow has arrived, and it is not in a hurry to leave.';
+        $info['story'] = 'The paths put on a white coat, which looked cheerful and hid whatever ice was underneath.';
+        $info['action'] = 'Boots, a coat, and extra time. Pretty snow can hide slippery paths.';
+        $info['character_role'] = 'holds onto a scarf and watches the snow with suspicion';
+    }
+
+    if (!empty($flags['snow']) && $level === 3) {
+        $info['name'] = 'A Snowy and Worrisome Day';
+        $info['message'] = 'Travel is the difficult part now, not the picnic.';
+        $info['story'] = 'Owl spread the map on the table. The roads on it had begun to look theoretical.';
+        $info['action'] = 'Postpone outings. Drive only if you must, and slowly. Check official winter alerts.';
+    } elseif (!empty($flags['cold']) && empty($flags['wet']) && $level === 3) {
+        $info['name'] = 'A Very Cold and Worrisome Day';
+        $info['message'] = 'The cold has opinions, and they are not small ones.';
+        $info['story'] = 'The woods were quiet in the way that cold makes things quiet, as if even the wind had decided to stay in.';
+        $info['action'] = 'Limit time outside. Cover skin. Check official cold and wind-chill alerts.';
+    }
+
+    if ((!empty($flags['snow']) || !empty($flags['cold'])) && $level === 4) {
+        $info['action'] = 'Indoors, together, and warm, until someone official says otherwise. Official counts as sensible.';
+    }
+
+    if ((!empty($flags['snow']) || !empty($flags['cold'])) && $level === 5) {
+        $info['action'] = 'Come inside and stay warm, away from windows if the storm is violent. Do precisely what the officials say.';
+    }
+
+    return $info;
 }
 
 function woodsSayingAllowed(mixed $entry, array $context): bool

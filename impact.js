@@ -152,8 +152,9 @@ function getActivitySeason(loc, d){
   }
   const i0 = d?.hourly?.time?.length ? nowIndex(d) : 0;
   const snowDepth = d?.hourly?.snow_depth?.[i0] ?? d?.om?.hourly?.snow_depth?.[i0] ?? 0;
-  const snowfallToday = d?.daily?.snowfall_sum?.[0] ?? 0;
-  const hasSnow = snowDepth > 0.02 || snowfallToday > (state.units === 'F' ? 0.1 : 0.3);
+  const snowfallToday = d?.om?.daily?.snowfall_sum?.[0] ?? d?.daily?.snowfall_sum?.[0] ?? 0;
+  // Open-Meteo snowfall is always centimetres.
+  const hasSnow = snowDepth > 0.02 || snowfallToday > 0.25 || forecastMentionsSnow(d);
   let warm = false, cold = false;
 
   if(avgHigh != null){
@@ -173,16 +174,60 @@ function getActivitySeason(loc, d){
   }
 
   const shoulder = !warm && !cold;
+  return { warm, cold, shoulder, avgHigh, avgLow, hasSnow, note: '' };
+}
+function activityTempF(value){
+  if(value == null) return null;
+  return state.units === 'F' ? value : value * 9 / 5 + 32;
+}
+function forecastMentionsSnow(d){
+  const codes = d?.hourly?.weather_code || d?.om?.hourly?.weather_code || [];
+  if(codes.some(c => isSnowWxCode(c))) return true;
+  const snowHourly = d?.om?.hourly?.snowfall || d?.hourly?.snowfall || [];
+  if(snowHourly.slice(0, 36).some(v => (v ?? 0) > 0.05)) return true;
+  const omSnow = d?.om?.daily?.snowfall_sum || d?.daily?.snowfall_sum || [];
+  if(omSnow.slice(0, 2).some(v => (v ?? 0) > 0.25)) return true;
+  const nws = (d?.nwsDaily || []).map(p => ((p.shortForecast || '') + ' ' + (p.detailedForecast || '')).toLowerCase()).join(' ');
+  return /snow|sleet|blizzard|wintry mix|snow shower/.test(nws);
+}
+function getActivityClimate(loc, d){
+  const season = getActivitySeason(loc, d);
+  const avgHighF = activityTempF(season.avgHigh);
+  const avgLowF = activityTempF(season.avgLow);
+  const snowSoon = forecastMentionsSnow(d);
+  const hasSnow = season.hasSnow || snowSoon;
   let note = 'Based on the forecast at this location. ';
-  if(cold && !warm) note += 'Winter conditions here — skiing and shoveling replace golf, yard work, and beach/pool.';
-  else if(warm && !cold) note += 'Warm conditions here — winter-only activities hidden.';
-  else note += 'Mild shoulder season at this location.';
-  return { warm, cold, shoulder, note };
+  if(avgHighF != null && avgHighF < 68){
+    note += 'Swimming stays off until highs are near 68°F. ';
+  }
+  if(hasSnow){
+    note += 'Snow is in the forecast or on the ground — skiing, snowshoeing, and shoveling can appear.';
+  }else if(season.cold){
+    note += 'Cold forecast here — golf, yard work, and swimming stay hidden until it warms or snow arrives.';
+  }else if(season.warm && !season.cold){
+    note += 'Warm conditions here — winter activities stay hidden.';
+  }else{
+    note += 'Shoulder-season mix: hiking, running, cycling, and dog walks stay; golf only if it is mild enough.';
+  }
+  return { ...season, avgHighF, avgLowF, hasSnow, snowSoon, note: note.trim() };
 }
 function activitiesForSeason(season){
+  const avgHighF = season.avgHighF;
+  const avgLowF = season.avgLowF;
   return ACTIVITY_DEFS.filter(def => {
-    if(def.season === 'warm') return !season.cold;
-    if(def.season === 'cold') return season.cold;
+    if(def.id === 'beach') return avgHighF == null ? !season.cold && season.warm : avgHighF >= 68;
+    if(def.id === 'pool') return avgHighF == null ? !season.cold && season.warm : avgHighF >= 65;
+    if(def.id === 'golf'){
+      if(season.hasSnow) return false;
+      if(avgHighF == null) return !season.cold;
+      return avgHighF >= 40 && (avgLowF == null || avgLowF >= 28);
+    }
+    if(def.id === 'yard'){
+      if(season.hasSnow) return false;
+      if(avgHighF == null) return !season.cold;
+      return avgHighF >= 38 && (avgLowF == null || avgLowF >= 28);
+    }
+    if(def.id === 'ski' || def.id === 'shovel' || def.id === 'snowshoe') return !!season.hasSnow;
     return true;
   });
 }
@@ -318,10 +363,20 @@ function buildActivityWindowSummary(d, defs, extra, impact){
     : 'No good or fair outdoor windows in the next 24 hours for pinned activities.' };
 }
 function activityWindChillF(ctx){
-  if(state.units !== 'F') return null;
-  const temp = ctx.temp, wind = ctx.wind;
-  if(temp == null || wind < 3 || temp >= 50) return null;
-  return Math.round(35.74 + 0.6215 * temp - 35.75 * Math.pow(wind, 0.16) + 0.4275 * temp * Math.pow(wind, 0.16));
+  const temp = ctx?.temp, wind = ctx?.wind;
+  if(temp == null || wind == null) return null;
+  const tempF = state.units === 'F' ? temp : temp * 9 / 5 + 32;
+  const windMph = state.units === 'F' ? wind : wind * 0.621371;
+  if(windMph < 3 || tempF >= 50) return null;
+  return Math.round(35.74 + 0.6215 * tempF - 35.75 * Math.pow(windMph, 0.16) + 0.4275 * tempF * Math.pow(windMph, 0.16));
+}
+function fmtWindChill(wcF){
+  if(wcF == null) return '';
+  if(state.units === 'F') return wcF + '\u00B0F';
+  return Math.round((wcF - 32) * 5 / 9) + '\u00B0C';
+}
+function activitySnowing(ctx){
+  return isSnowWxCode(ctx.code) || (ctx.snowfall ?? 0) > 0.05;
 }
 function activityGrade(score){
   if(score >= 70) return 'good';
@@ -567,11 +622,11 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
   feats.forEach(f => {
     const ev = f.properties?.event || '';
     const evL = ev.toLowerCase();
-    if(actId === 'beach' && /beach hazards|beach hazard|lakeshore hazard|rip current|high surf|rough surf|swim advisory|surf zone|dangerous rip/i.test(evL)){
+    if((actId === 'beach' || actId === 'pool') && /beach hazards|beach hazard|lakeshore hazard|rip current|high surf|rough surf|swim advisory|surf zone|dangerous rip/i.test(evL)){
       apply(40, ev);
       return;
     }
-    if((actId === 'beach' || actId === 'hiking') && /coastal flood|high surf|lakeshore flood/i.test(evL)){
+    if((actId === 'beach' || actId === 'pool' || actId === 'hiking') && /coastal flood|high surf|lakeshore flood/i.test(evL)){
       apply(55, ev);
       return;
     }
@@ -580,11 +635,11 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
       apply(42, ev);
       return;
     }
-    if(['golf', 'beach'].includes(actId) && /air quality|ozone|particle pollution|smoke|dust/i.test(evL)){
+    if(['golf', 'beach', 'pool'].includes(actId) && /air quality|ozone|particle pollution|smoke|dust/i.test(evL)){
       apply(42, ev);
       return;
     }
-    if(['running', 'hiking', 'cycling', 'golf', 'beach', 'dog', 'stars'].includes(actId) && /dense fog|freezing fog|fog advisory|low visibility/i.test(evL)){
+    if(['running', 'hiking', 'cycling', 'golf', 'beach', 'pool', 'dog', 'stars', 'snowshoe'].includes(actId) && /dense fog|freezing fog|fog advisory|low visibility/i.test(evL)){
       apply(52, ev);
       return;
     }
@@ -592,7 +647,7 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
       const severe = /high wind warning|gale warning|storm warning/i.test(evL);
       let capped = null;
       if(actId === 'wind') capped = severe ? 30 : 45;
-      else if(['running', 'hiking', 'cycling', 'golf', 'beach', 'dog', 'yard'].includes(actId)) capped = severe ? 42 : 55;
+      else if(['running', 'hiking', 'cycling', 'golf', 'beach', 'pool', 'dog', 'yard', 'snowshoe'].includes(actId)) capped = severe ? 42 : 55;
       if(capped != null){ apply(capped, ev); return; }
     }
     // Covers legacy "Excessive Heat" and current (2025+) "Extreme Heat" event names.
@@ -603,7 +658,7 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
       if(actId === 'heat') capped = severe ? 25 : (hot ? 40 : 50);
       else if(actId === 'dog') capped = severe ? 32 : (hot ? 40 : 52);
       else if(['running', 'hiking', 'cycling', 'golf', 'yard'].includes(actId)) capped = severe ? 38 : (hot ? 42 : 55);
-      else if(actId === 'beach') capped = severe ? 44 : (hot ? 55 : 62);
+      else if(actId === 'beach' || actId === 'pool') capped = severe ? 44 : (hot ? 55 : 62);
       if(capped != null){ apply(capped, ev); return; }
     }
     if(['hiking', 'yard', 'cycling'].includes(actId) && /red flag|fire weather/i.test(evL)){
@@ -619,7 +674,7 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
       const blob = ((f.properties?.headline || '') + ' ' + (f.properties?.description || '')).toLowerCase();
       if(/smoke|haze|wildfire/.test(blob)){
         if(actId === 'air'){ apply(40, 'Smoke / reduced visibility'); return; }
-        if(['running', 'hiking', 'cycling', 'dog', 'golf', 'yard', 'beach', 'stars'].includes(actId)){
+        if(['running', 'hiking', 'cycling', 'dog', 'golf', 'yard', 'beach', 'pool', 'stars', 'snowshoe'].includes(actId)){
           apply(42, 'Smoke / reduced visibility');
           return;
         }
@@ -629,11 +684,11 @@ function activityAlertImpact(def, hourIso, timezone, ctx){
       apply(/warning/.test(evL) ? 20 : 35, ev);
       return;
     }
-    if(actId === 'cold' && /wind chill|extreme cold|freeze warning|frost advisory|winter storm|blizzard|ice storm|cold advisory/i.test(evL)){
-      apply(/extreme cold warning|blizzard warning|ice storm warning/i.test(evL) ? 28 : 40, ev);
+    if(actId === 'cold' && /wind chill|extreme cold|freeze warning|frost advisory|winter storm|blizzard|ice storm|cold advisory|lake effect|snow squall|winter weather/i.test(evL)){
+      apply(/extreme cold warning|blizzard warning|ice storm warning|lake effect snow warning|snow squall warning/i.test(evL) ? 28 : 40, ev);
       return;
     }
-    if(/tornado|severe thunderstorm|flash flood|hurricane|blizzard|ice storm|winter storm/.test(evL)){
+    if(/tornado|severe thunderstorm|flash flood|hurricane|blizzard|ice storm|winter storm|lake effect|snow squall/.test(evL)){
       apply(30, ev);
     }else if(/warning/.test(evL)){
       apply(45, ev);
@@ -729,10 +784,10 @@ function penalizeWinter(ctx, reasons){
   let s = 0;
   if(isIceWxCode(ctx.code)){ s += 45; reasons.push('Freezing rain or ice'); }
   const wc = activityWindChillF(ctx);
-  if(wc != null && wc <= 0){ s += 35; reasons.push('Bitter wind chill (' + wc + '\u00B0F)'); }
-  else if(wc != null && wc <= 15){ s += 18; reasons.push('Wind chill ' + wc + '\u00B0F'); }
+  if(wc != null && wc <= 0){ s += 35; reasons.push('Bitter wind chill (' + fmtWindChill(wc) + ')'); }
+  else if(wc != null && wc <= 15){ s += 18; reasons.push('Wind chill ' + fmtWindChill(wc)); }
   if(ctx.snowDepth > 0.05) reasons.push('Snow on the ground');
-  if(ctx.snowfall > (state.units === 'F' ? 0.02 : 0.05)) reasons.push('Snow falling');
+  if(activitySnowing(ctx)) reasons.push('Snow falling');
   if(ctx.visibility != null && ctx.visibility < 2){ s += 12; reasons.push('Low visibility'); }
   return s;
 }
@@ -793,8 +848,9 @@ const ACTIVITY_SCORERS = {
   beach(ctx, extra){
     let s = 100;
     const reasons = [];
-    if(ctx.temp < 68){ s -= 40; reasons.push('Cool for swimming (' + Math.round(ctx.temp) + degSym() + ')'); }
-    else if(ctx.temp < 75){ s -= 15; reasons.push('Water may feel cool'); }
+    const swimF = activityTempF(ctx.temp);
+    if(swimF != null && swimF < 68){ s -= 40; reasons.push('Cool for swimming (' + Math.round(ctx.temp) + degSym() + ')'); }
+    else if(swimF != null && swimF < 75){ s -= 15; reasons.push('Water may feel cool'); }
     s -= penalizeAfternoonHeat(ctx, reasons, {
       hot: 88, extreme: 94, hotPenalty: 12, extremePenalty: 22,
       hotNote: 'Warm afternoon sun', extremeNote: 'Afternoon heat — seek shade'
@@ -804,6 +860,22 @@ const ACTIVITY_SCORERS = {
     s -= penalizeAqi(extra, reasons, true);
     if(ctx.uv >= 8 && ctx.isDay) reasons.push('High sun — sunscreen');
     if(extra.coastal) reasons.push('Near coast — check rip currents');
+    return { score: clampActScore(s), reasons };
+  },
+  pool(ctx, extra){
+    let s = 100;
+    const reasons = [];
+    const swimF = activityTempF(ctx.temp);
+    if(swimF != null && swimF < 65){ s -= 40; reasons.push('Cool for swimming (' + Math.round(ctx.temp) + degSym() + ')'); }
+    else if(swimF != null && swimF < 72){ s -= 15; reasons.push('Water may feel cool'); }
+    s -= penalizeAfternoonHeat(ctx, reasons, {
+      hot: 90, extreme: 96, hotPenalty: 10, extremePenalty: 18,
+      hotNote: 'Warm afternoon sun', extremeNote: 'Afternoon heat — seek shade'
+    });
+    s -= penalizeRain(ctx, reasons, 55, 30);
+    s -= penalizeWind(ctx, reasons, 22, 14);
+    s -= penalizeAqi(extra, reasons, true);
+    if(ctx.uv >= 8 && ctx.isDay) reasons.push('High sun — sunscreen');
     return { score: clampActScore(s), reasons };
   },
   cycling(ctx, extra){
@@ -845,14 +917,15 @@ const ACTIVITY_SCORERS = {
   ski(ctx, extra){
     let s = 55;
     const reasons = [];
-    if(isSnowWxCode(ctx.code) || ctx.snowfall > (state.units === 'F' ? 0.02 : 0.05)){
+    if(activitySnowing(ctx)){
       s += 30; reasons.push('Snow in the forecast');
     }
     if(ctx.snowDepth > 0.05) s += 20;
     else if(ctx.snowDepth > 0.02) s += 10;
     else { s -= 20; reasons.push('Thin or no snow cover'); }
-    if(state.units === 'F' && ctx.temp > 38) { s -= 25; reasons.push('Too warm — snow may be slushy'); }
-    else if(state.units === 'F' && ctx.temp <= 38 && ctx.temp >= 20) reasons.push('Cold enough to preserve snow');
+    const skiF = activityTempF(ctx.temp);
+    if(skiF != null && skiF > 38) { s -= 25; reasons.push('Too warm — snow may be slushy'); }
+    else if(skiF != null && skiF <= 38 && skiF >= 20) reasons.push('Cold enough to preserve snow');
     s -= penalizeRain(ctx, reasons, 30, 15);
     s -= penalizeWind(ctx, reasons, 30, 18);
     s -= penalizeWinter(ctx, reasons);
@@ -862,7 +935,7 @@ const ACTIVITY_SCORERS = {
   shovel(ctx, extra){
     let s = 45;
     const reasons = [];
-    if(isSnowWxCode(ctx.code) || ctx.snowfall > (state.units === 'F' ? 0.02 : 0.05)){
+    if(activitySnowing(ctx)){
       s += 35; reasons.push('Snow to clear');
     }else if(ctx.snowDepth > 0.05){
       s += 20; reasons.push('Snow on the ground');
@@ -873,7 +946,23 @@ const ACTIVITY_SCORERS = {
     s -= penalizeWinter(ctx, reasons);
     const wc = activityWindChillF(ctx);
     if(wc != null && wc <= 5) s -= 20;
-    if(ctx.temp <= (state.units === 'F' ? 15 : -9)) reasons.push('Extreme cold for extended shoveling');
+    const shovelF = activityTempF(ctx.temp);
+    if(shovelF != null && shovelF <= 15) reasons.push('Extreme cold for extended shoveling');
+    return { score: clampActScore(s), reasons };
+  },
+  snowshoe(ctx, extra){
+    let s = 50;
+    const reasons = [];
+    if(activitySnowing(ctx)){ s += 28; reasons.push('Snow in the forecast'); }
+    if(ctx.snowDepth > 0.08){ s += 24; reasons.push('Enough snow to snowshoe'); }
+    else if(ctx.snowDepth > 0.03){ s += 12; reasons.push('Thin snow cover'); }
+    else { s -= 18; reasons.push('Little snow underfoot'); }
+    const shoeF = activityTempF(ctx.temp);
+    if(shoeF != null && shoeF > 40){ s -= 22; reasons.push('Too warm — snow may be slushy'); }
+    s -= penalizeRain(ctx, reasons, 28, 14);
+    s -= penalizeWind(ctx, reasons, 32, 18);
+    s -= penalizeWinter(ctx, reasons);
+    s -= penalizeAqi(extra, reasons, true);
     return { score: clampActScore(s), reasons };
   },
   stars(ctx, extra){
@@ -990,9 +1079,9 @@ const ACTIVITY_SCORERS = {
       s -= 5; reasons.push('Cool');
     }
     if(wc != null && wc <= 10 && ctx.temp > t.veryCold){
-      s -= 12; reasons.push('Dangerous wind chill (' + wc + '\u00B0F)');
+      s -= 12; reasons.push('Dangerous wind chill (' + fmtWindChill(wc) + ')');
     }
-    if(ctx.snowfall > (state.units === 'F' ? 0.02 : 0.05)){
+    if(activitySnowing(ctx)){
       s -= 12; reasons.push('Snow falling');
     }else if(ctx.snowDepth > 0.05){
       s -= 6; reasons.push('Snow on the ground');
@@ -1026,10 +1115,12 @@ const ACTIVITY_DEFS = [
   { id: 'hiking', name: 'Hiking', icon: '\uD83E\uDDF7', season: 'all', dayOnly: true },
   { id: 'yard', name: 'Yard work', icon: '\uD83C\uDF3F', season: 'warm', dayOnly: true },
   { id: 'running', name: 'Running', icon: '\uD83C\uDFC3', season: 'all', daylight: true },
-  { id: 'beach', name: 'Beach / pool', icon: '\uD83C\uDFD6\uFE0F', season: 'warm', dayOnly: true, hourMin: 9, hourMax: 20 },
+  { id: 'beach', name: 'Beach', icon: '\uD83C\uDFD6\uFE0F', season: 'warm', dayOnly: true, hourMin: 9, hourMax: 20 },
+  { id: 'pool', name: 'Pool', icon: '\uD83C\uDFCA', season: 'warm', dayOnly: true, hourMin: 9, hourMax: 20 },
   { id: 'cycling', name: 'Cycling', icon: '\uD83D\uDEB4', season: 'all', daylight: true },
   { id: 'dog', name: 'Dog walk', icon: '\uD83D\uDC36', season: 'all', daylight: true },
   { id: 'ski', name: 'Skiing / sledding', icon: '\u26F7', season: 'cold', dayOnly: true },
+  { id: 'snowshoe', name: 'Snowshoeing', icon: '\uD83E\uDD7E', season: 'cold', dayOnly: true },
   { id: 'shovel', name: 'Snow shoveling', icon: '\u2744\uFE0F', season: 'cold', dayOnly: true },
   { id: 'stars', name: 'Stargazing', icon: '\uD83C\uDF19', season: 'all', nightOnly: true }
 ];
@@ -1607,8 +1698,14 @@ function renderActivityPlanner(d){
   }
   normalizePlannerPins();
   const loc = state.locations[state.active];
-  const season = getActivitySeason(loc, d);
+  const season = getActivityClimate(loc, d);
   const actDefs = activitiesForSeason(season);
+  if(lede && season.note){
+    const long = lede.querySelector('.lede-long');
+    const short = lede.querySelector('.lede-short');
+    if(long) long.textContent = 'Today and tomorrow by clock hour. ' + season.note;
+    if(short) short.textContent = season.note;
+  }
   const extra = {
     aqi: outdoorAir.aqi,
     pm25: outdoorAir.pm25,

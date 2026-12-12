@@ -61,13 +61,14 @@ $pageDescription = htmlspecialchars($info['message'] ?? 'A storybook reading of 
         'level'       => $level,
     ]) ?>
 </head>
-<body class="<?= htmlspecialchars($info['css_class']) ?> woods-page" data-location-source="<?= htmlspecialchars($locationSource) ?>">
+<body class="<?= htmlspecialchars($info['css_class']) ?> woods-page<?= in_array((int) ($current['weather_code'] ?? 0), [71, 73, 75, 77, 85, 86], true) ? ' woods-snow' : '' ?>" data-location-source="<?= htmlspecialchars($locationSource) ?>">
 
 <div class="sky-layer" aria-hidden="true">
     <div class="cloud cloud-a"></div>
     <div class="cloud cloud-b"></div>
     <div class="cloud cloud-c"></div>
     <div class="rain-layer"></div>
+    <div class="snow-layer"></div>
     <div class="wind-layer"></div>
 </div>
 
@@ -143,7 +144,7 @@ $pageDescription = htmlspecialchars($info['message'] ?? 'A storybook reading of 
                 <?php endif; ?>
             </div>
             <div class="hero-visual">
-                <?= weatherIconSvg($info['icon'], 80) ?>
+                <?= weatherIconSvg(levelIconKey($level, (int) ($current['weather_code'] ?? 0)), 80) ?>
                 <?php if ($displayCharacter): ?>
                 <div class="character-spot" data-character="<?= htmlspecialchars(strtolower(str_replace(' ', '-', $displayCharacter))) ?>">
                     <?= renderCharacterImage($displayCharacter, 'char-image', $level, $charContext) ?>
@@ -181,6 +182,15 @@ $pageDescription = htmlspecialchars($info['message'] ?? 'A storybook reading of 
                 <span class="stat-value"><?= (int) ($current['relative_humidity_2m'] ?? 0) ?>%</span>
                 <span class="stat-label">Humidity</span>
             </div>
+            <?php
+            $chill = $weather['wind_chill'] ?? null;
+            if ($chill !== null):
+            ?>
+            <div class="stat">
+                <span class="stat-value"><?= formatTempDisplay((float) $chill, $config['temperature_unit']) ?></span>
+                <span class="stat-label">Wind chill</span>
+            </div>
+            <?php endif; ?>
         </div>
         <p class="condition-desc"><?= htmlspecialchars(weatherCodeDescription((int) ($current['weather_code'] ?? 0))) ?></p>
         <?php if (!empty($weather['level_reasons'])): ?>

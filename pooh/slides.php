@@ -188,12 +188,12 @@ $sampleDaily = [
                     <tr><th>Level</th><th>Sky</th><th>Motion</th><th>Characters</th><th>Tone</th></tr>
                 </thead>
                 <tbody>
-                    <tr><td>0</td><td>Pale blue</td><td>Still leaves</td><td>Pooh walking</td><td>Warm, open</td></tr>
+                    <tr><td>0</td><td>Pale blue</td><td>Still leaves</td><td>Pooh walking</td><td>Open, unhurried</td></tr>
                     <tr><td>1</td><td>Soft gray clouds</td><td>Light drift</td><td>Pooh or Eeyore</td><td>Mild caution</td></tr>
-                    <tr><td>2</td><td>Gray-blue</td><td>Swaying branches</td><td>Piglet with scarf</td><td>Active care</td></tr>
-                    <tr><td>3</td><td>Dark clouds, rain</td><td>Rain on the paths</td><td>Owl</td><td>Serious, planned</td></tr>
-                    <tr><td>4</td><td>Storm-dark sky</td><td>Rain and wind</td><td>Christopher Robin at the green door</td><td>Come to the house</td></tr>
-                    <tr><td>5</td><td>Storm over the Wood</td><td>Heavy rain</td><td>Christopher Robin on the stairs</td><td>Inside, now</td></tr>
+                    <tr><td>2</td><td>Gray-blue</td><td>Swaying branches or falling snow</td><td>Piglet with scarf</td><td>Active care</td></tr>
+                    <tr><td>3</td><td>Dark clouds, rain, snow, or bitter cold</td><td>Rain or snow on the paths</td><td>Owl</td><td>Serious, planned</td></tr>
+                    <tr><td>4</td><td>Storm-dark sky</td><td>Rain, snow, wind, or dangerous cold</td><td>Christopher Robin at the green door</td><td>Come to the house</td></tr>
+                    <tr><td>5</td><td>Storm over the Wood</td><td>Violent weather</td><td>Christopher Robin on the stairs</td><td>Inside, now</td></tr>
                 </tbody>
             </table>
         </div>

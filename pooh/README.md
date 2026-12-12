@@ -80,7 +80,7 @@ http://localhost:8080/index.php?lat=51.5074&lon=-0.1278&name=London
 | 0 | A Fine Day for a Walk |
 | 1 | A Slightly Bothersome Day |
 | 2 | A Rather Blustery Day |
-| 3 | A Very Wet and Worrisome Day |
+| 3 | A Very Wet and Worrisome Day *(snow or bitter cold may rename this on the live page)* |
 | 4 | Everyone to Christopher Robin's House |
 | 5 | The Hundred Acre Emergency | Christopher Robin |
 
